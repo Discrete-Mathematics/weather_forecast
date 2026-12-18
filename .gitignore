@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+data/*.json
+data/*.csv
+checkpoints/*.pt
+checkpoints/*.pkl
+results/latest_forecast.json
+_docs_extract/
+.idea/
+.vscode/

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>大连近海七日气候与洋流预测</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1d33;
+      --panel: #12263f;
+      --line: #1f3b5b;
+      --text: #e8f1fb;
+      --muted: #9db4cc;
+      --accent: #3ec6ff;
+      --safe: #3ddc97;
+      --warn: #f4c95d;
+      --danger: #f08a4b;
+      --ban: #ef5b5b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #163e66 0%, var(--bg) 45%);
+      color: var(--text);
+    }
+    header, section { padding: 20px 28px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      border-bottom: 1px solid var(--line);
+    }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    button {
+      background: var(--accent);
+      color: #042033;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 16px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: center; }
+    .safe { color: var(--safe); }
+    .注意 { color: var(--warn); }
+    .危险 { color: var(--danger); }
+    .禁止出海 { color: var(--ban); font-weight: 700; }
+    iframe {
+      width: 100%;
+      height: 420px;
+      border: 0;
+      border-radius: 12px;
+      background: #000;
+    }
+    .err { color: var(--ban); white-space: pre-wrap; }
+    @media (max-width: 980px) {
+      .grid { grid-template-columns: 1fr; }
+      header { flex-direction: column; align-items: flex-start; gap: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>大连近海气候与洋流智能预测</h1>
+      <div class="sub">Open-Meteo 实时数据 · ST-LSTM 七日预报 · earth.nullschool.net 可视化 · 无数据库文件缓存</div>
+      <div class="sub" id="stamp">正在加载...</div>
+    </div>
+    <button onclick="loadForecast()">刷新实时预测</button>
+  </header>
+  <section class="grid">
+    <div class="panel">
+      <h3>未来七天预测</h3>
+      <div id="table-wrap">加载中</div>
+    </div>
+    <div class="panel">
+      <h3>海浪 / 风速 / 海流</h3>
+      <canvas id="chart" height="220"></canvas>
+    </div>
+    <div class="panel" style="grid-column: 1 / -1;">
+      <h3>地球流体可视化（earth.nullschool.net）</h3>
+      <iframe
+        id="globe"
+        src="https://earth.nullschool.net/#current/ocean/primary/waves/overlay=currents/orthographic=121.65,38.92,2048?push_animated=1&show_loading=0&webview_progress_bar=1&theme=light"
+        allow="fullscreen"
+      ></iframe>
+    </div>
+  </section>
+  <script>
+    let chart;
+    const labels = {
+      wave_height: "海浪(m)",
+      wind_speed_10m: "风速(m/s)",
+      ocean_current_velocity: "海流(km/h)",
+      sea_surface_temperature: "海温(°C)",
+      pressure_msl: "气压(hPa)",
+      temperature_2m: "气温(°C)",
+    };
+    function cls(level) {
+      return level || "";
+    }
+    async function loadForecast() {
+      document.getElementById("stamp").textContent = "正在调用实时接口并推理...";
+      try {
+        const res = await fetch("/api/forecast");
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        document.getElementById("stamp").textContent = "生成时间：" + data.generated_at;
+        const rows = data.forecast;
+        const html = [`<table><thead><tr>
+          <th>日期</th><th>海浪</th><th>风速</th><th>海温</th><th>海流</th><th>气压</th><th>风险</th>
+        </tr></thead><tbody>`];
+        rows.forEach(r => {
+          const d = (r.date || "").slice(0, 10);
+          html.push(`<tr>
+            <td>${d}</td>
+            <td>${Number(r.wave_height).toFixed(2)}</td>
+            <td>${Number(r.wind_speed_10m).toFixed(1)}</td>
+            <td>${Number(r.sea_surface_temperature).toFixed(1)}</td>
+            <td>${Number(r.ocean_current_velocity).toFixed(2)}</td>
+            <td>${Number(r.pressure_msl).toFixed(1)}</td>
+            <td class="${cls(r.risk_level)}">${r.risk_level}<br/><span class="sub">${r.advice}</span></td>
+          </tr>`);
+        });
+        html.push("</tbody></table>");
+        document.getElementById("table-wrap").innerHTML = html.join("");
+        const xs = rows.map(r => (r.date || "").slice(5, 10));
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById("chart"), {
+          type: "line",
+          data: {
+            labels: xs,
+            datasets: [
+              { label: labels.wave_height, data: rows.map(r => r.wave_height), yAxisID: "y" },
+              { label: labels.wind_speed_10m, data: rows.map(r => r.wind_speed_10m), yAxisID: "y" },
+              { label: labels.ocean_current_velocity, data: rows.map(r => r.ocean_current_velocity), yAxisID: "y" },
+            ],
+          },
+          options: {
+            plugins: { legend: { labels: { color: "#e8f1fb" } } },
+            scales: {
+              x: { ticks: { color: "#9db4cc" }, grid: { color: "#1f3b5b" } },
+              y: { ticks: { color: "#9db4cc" }, grid: { color: "#1f3b5b" } },
+            },
+          },
+        });
+      } catch (err) {
+        document.getElementById("table-wrap").innerHTML = `<p class="err">${err.message}</p>`;
+        document.getElementById("stamp").textContent = "预测失败。若尚未训练，请先运行 python experiments/train.py";
+      }
+    }
+    loadForecast();
+  </script>
+</body>
+</html>
